@@ -215,10 +215,9 @@
       </div>
     </div>
   </div>
-https://script.google.com/macros/s/AKfycbysJkwH98QM5BnOPGdDbXf3XFEifyA48fK8sgnlEjf3igECwRhpTmFFmwXEdWICTuM/exec
+
   <script>
-    // ★ 請將下方引號內的文字替換成您第一步複製的 Apps Script 網頁應用程式網址（結尾為 /exec）
-    const API_URL = '貼上您的_GAS_部署網址';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbysJkwH98QM5BnOPGdDbXf3XFEifyA48fK8sgnlEjf3igECwRhpTmFFmwXEdWICTuM/exec';
 
     let DB = { students: [], attendance: {}, overrides: {}, notifications: {} };
     let pendingDetail = null;
@@ -249,11 +248,6 @@ https://script.google.com/macros/s/AKfycbysJkwH98QM5BnOPGdDbXf3XFEifyA48fK8sgnlE
     }
 
     async function loadData() {
-      if (!API_URL || API_URL.includes('貼上您的')) {
-        setSyncStatus('未設定網址', true);
-        alert('請先在 index.html 中將 API_URL 換成您的 Apps Script 部署網址！');
-        return;
-      }
       setSyncStatus('同步中...', true);
       try {
         const res = await fetch(API_URL);
