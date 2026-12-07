@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>晚自習點名與缺曠警示系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif; background: #f3f4f6; }
+    .btn-status { transition: all 0.15s; }
+    .btn-status:active { transform: scale(0.95); }
+  </style>
+</head>
+<body class="pb-16">
+  <!-- 頂部導覽列 -->
+  <header class="bg-indigo-700 text-white sticky top-0 z-30 shadow-md">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="text-xl font-bold tracking-wide">晚自習點名系統</span>
+        <span id="syncBadge" class="text-xs bg-indigo-500 px-2 py-0.5 rounded-full">連線中...</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-sm">
+        <button onclick="switchTab('rollcall')" id="tab-rollcall" class="px-3 py-1.5 rounded-lg bg-white text-indigo-700 font-semibold">每日點名</button>
+        <button onclick="switchTab('alerts')" id="tab-alerts" class="px-3 py-1.5 rounded-lg hover:bg-indigo-600 flex items-center gap-1.5">
+          <span>未到警示</span>
+          <span id="alertBadge" class="hidden bg-red-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full leading-none">0</span>
+        </button>
+        <button onclick="switchTab('stats')" id="tab-stats" class="px-3 py-1.5 rounded-lg hover:bg-indigo-600">學期缺曠</button>
+        <button onclick="switchTab('manage')" id="tab-manage" class="px-3 py-1.5 rounded-lg hover:bg-indigo-600">名單管理</button>
+        <button onclick="loadData()" title="重新同步雲端資料" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500">🔄</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-3 sm:px-4 mt-4 space-y-4">
+    <!-- 分頁 1：每日點名 -->
+    <section id="view-rollcall" class="space-y-4">
+      <div class="bg-white rounded-xl p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="text-sm font-semibold text-gray-700">點名日期：</label>
+            <input type="date" id="datePicker" onchange="onDateChange()" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-medium focus:ring-2 focus:ring-indigo-500">
+            <select id="weekdaySelect" onchange="renderRollcall()" class="text-sm font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1.5 rounded-lg focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+              <option value="1">星期一（名單）</option>
+              <option value="2">星期二（名單）</option>
+              <option value="3">星期三（名單）</option>
+              <option value="4">星期四（名單）</option>
+              <option value="5">星期五（無常態）</option>
+              <option value="6">星期六（無常態）</option>
+              <option value="0">星期日（無常態）</option>
+            </select>
+          </div>
+          <button onclick="openTempAddModal()" class="text-sm bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-medium">
+            ＋ 臨時加入今日學生
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <select id="filterGrade" onchange="updateClassOptions(); renderRollcall()" class="border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm">
+            <option value="">全部年級</option>
+            <option value="1">一年級 (1xx)</option>
+            <option value="2">二年級 (2xx)</option>
+            <option value="3">三年級 (3xx)</option>
+          </select>
+          <select id="filterClass" onchange="renderRollcall()" class="border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm">
+            <option value="">全部班級</option>
+          </select>
+          <input type="text" id="searchName" oninput="renderRollcall()" placeholder="搜尋姓名或座號..." class="col-span-2 sm:col-span-1 border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+        </div>
+
+        <div id="dailyStats" class="grid grid-cols-3 sm:grid-cols-7 gap-2 text-center text-xs pt-2 border-t"></div>
+      </div>
+
+      <div id="rollcallList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+
+      <div id="removedSection" class="hidden bg-gray-100 rounded-xl p-3 border border-gray-200">
+        <div class="text-xs font-semibold text-gray-500 mb-2">今日暫時移除的學生（點擊可復原）：</div>
+        <div id="removedList" class="flex flex-wrap gap-2"></div>
+      </div>
+    </section>
+
+    <!-- 分頁 2：未到警示 -->
+    <section id="view-alerts" class="hidden space-y-4">
+      <div class="bg-red-50 border-l-4 border-red-600 rounded-r-xl p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="text-red-800 font-bold text-base flex items-center gap-2">
+            <span>🚨 未到（未請假）累計警示 — 需通知家長</span>
+            <span id="alertCount" class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full">0</span>
+          </h2>
+          <span class="text-xs text-red-700">每累計滿 3 次（3、6、9…次）會自動顯示於此</span>
+        </div>
+        <div id="alertList" class="space-y-2.5"></div>
+      </div>
+    </section>
+
+    <!-- 分頁 3：學期缺曠統計 -->
+    <section id="view-stats" class="hidden space-y-4">
+      <div class="bg-white rounded-xl p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="font-bold text-gray-800">本學期出缺席累計統計</h2>
+          <input type="text" id="statsSearch" oninput="renderStats()" placeholder="搜尋班級或姓名..." class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left border-collapse">
+            <thead>
+              <tr class="bg-gray-50 border-b text-gray-600">
+                <th class="p-2">班級座號</th>
+                <th class="p-2">姓名</th>
+                <th class="p-2 text-center text-red-600">未到(未請假)</th>
+                <th class="p-2 text-center text-amber-600">遲到</th>
+                <th class="p-2 text-center text-blue-600">已請假</th>
+                <th class="p-2 text-center text-purple-600">早退</th>
+                <th class="p-2">未到日期 / 通知紀錄</th>
+              </tr>
+            </thead>
+            <tbody id="statsTableBody" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 分頁 4：名單管理 -->
+    <section id="view-manage" class="hidden space-y-4">
+      <div class="bg-white rounded-xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <button onclick="openStudentModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white text-sm px-3 py-2 rounded-lg font-medium">＋ 新增學生</button>
+          <label class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm px-3 py-2 rounded-lg font-medium cursor-pointer">
+            📂 匯入 CSV 名單
+            <input type="file" id="csvInput" accept=".csv" onchange="handleCSVUpload(event)" class="hidden">
+          </label>
+        </div>
+        <input type="text" id="manageSearch" oninput="renderManage()" placeholder="搜尋班級或姓名..." class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+      </div>
+      <div class="bg-white rounded-xl shadow-sm overflow-x-auto">
+        <table class="w-full text-sm text-left border-collapse">
+          <thead>
+            <tr class="bg-gray-50 border-b text-gray-600">
+              <th class="p-2.5">班級座號</th>
+              <th class="p-2.5">姓名</th>
+              <th class="p-2.5">參加星期</th>
+              <th class="p-2.5">狀態</th>
+              <th class="p-2.5 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="manageTableBody" class="divide-y"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal：遲到 / 早退 -->
+  <div id="detailModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-sm w-full p-5 space-y-4 shadow-xl">
+      <h3 id="detailModalTitle" class="font-bold text-lg text-gray-800"></h3>
+      <div class="space-y-3">
+        <div>
+          <label id="detailTimeLabel" class="block text-sm font-medium text-gray-700 mb-1">抵達時間</label>
+          <input type="time" id="detailTime" class="w-full border border-gray-300 rounded-lg px-3 py-2">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">備註（選填）</label>
+          <input type="text" id="detailNote" placeholder="例如：補習班晚到、家長接回..." class="w-full border border-gray-300 rounded-lg px-3 py-2">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeModal('detailModal')" class="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">取消</button>
+        <button onclick="confirmDetailStatus()" class="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg font-medium">確認儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal：臨時加入今日學生 -->
+  <div id="tempAddModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-5 space-y-3 shadow-xl">
+      <h3 class="font-bold text-lg text-gray-800">臨時加入今日晚自習名單</h3>
+      <input type="text" id="tempSearch" oninput="renderTempAddList()" placeholder="輸入班級或姓名搜尋..." class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+      <div id="tempAddList" class="max-h-64 overflow-y-auto divide-y border rounded-lg"></div>
+      <div class="flex justify-end">
+        <button onclick="closeModal('tempAddModal')" class="px-4 py-2 text-sm bg-gray-100 hover:bg-gray-200 rounded-lg">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal：新增/編輯學生 -->
+  <div id="studentModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-sm w-full p-5 space-y-4 shadow-xl">
+      <h3 id="studentModalTitle" class="font-bold text-lg text-gray-800">新增學生</h3>
+      <input type="hidden" id="stuId">
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-medium text-gray-600 mb-1">班級</label>
+          <input type="text" id="stuClass" placeholder="例如 101" class="w-full border rounded-lg px-3 py-1.5 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-gray-600 mb-1">座號</label>
+          <input type="number" id="stuSeat" placeholder="例如 9" class="w-full border rounded-lg px-3 py-1.5 text-sm">
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-gray-600 mb-1">姓名</label>
+        <input type="text" id="stuName" class="w-full border rounded-lg px-3 py-1.5 text-sm">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-gray-600 mb-1">報名參加星期</label>
+        <div class="flex gap-3 text-sm">
+          <label><input type="checkbox" value="1" class="stuDay"> 週一</label>
+          <label><input type="checkbox" value="2" class="stuDay"> 週二</label>
+          <label><input type="checkbox" value="3" class="stuDay"> 週三</label>
+          <label><input type="checkbox" value="4" class="stuDay"> 週四</label>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeModal('studentModal')" class="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">取消</button>
+        <button onclick="submitStudent()" class="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg font-medium">儲存</button>
+      </div>
+    </div>
+  </div>
+https://script.google.com/macros/s/AKfycbysJkwH98QM5BnOPGdDbXf3XFEifyA48fK8sgnlEjf3igECwRhpTmFFmwXEdWICTuM/exec
+  <script>
+    // ★ 請將下方引號內的文字替換成您第一步複製的 Apps Script 網頁應用程式網址（結尾為 /exec）
+    const API_URL = '貼上您的_GAS_部署網址';
+
+    let DB = { students: [], attendance: {}, overrides: {}, notifications: {} };
+    let pendingDetail = null;
+
+    window.onload = () => {
+      const today = new Date();
+      const yyyy = today.getFullYear();
+      const mm = String(today.getMonth() + 1).padStart(2, '0');
+      const dd = String(today.getDate()).padStart(2, '0');
+      document.getElementById('datePicker').value = `${yyyy}-${mm}-${dd}`;
+      document.getElementById('weekdaySelect').value = String(today.getDay());
+      loadData();
+    };
+
+    function onDateChange() {
+      const dateStr = document.getElementById('datePicker').value;
+      if (dateStr) {
+        const dayOfWeek = new Date(dateStr + 'T00:00:00').getDay();
+        document.getElementById('weekdaySelect').value = String(dayOfWeek);
+      }
+      renderRollcall();
+    }
+
+    function setSyncStatus(text, isBusy) {
+      const el = document.getElementById('syncBadge');
+      el.textContent = text;
+      el.className = `text-xs px-2 py-0.5 rounded-full ${isBusy ? 'bg-amber-400 text-gray-900' : 'bg-emerald-500 text-white'}`;
+    }
+
+    async function loadData() {
+      if (!API_URL || API_URL.includes('貼上您的')) {
+        setSyncStatus('未設定網址', true);
+        alert('請先在 index.html 中將 API_URL 換成您的 Apps Script 部署網址！');
+        return;
+      }
+      setSyncStatus('同步中...', true);
+      try {
+        const res = await fetch(API_URL);
+        DB = await res.json();
+        setSyncStatus('已同步', false);
+        updateClassOptions();
+        renderAll();
+      } catch (err) {
+        setSyncStatus('同步失敗', true);
+        alert('讀取資料失敗，請確認 Apps Script 部署權限已設為「所有人」：' + err.message);
+      }
+    }
+
+    async function postApi(action, params) {
+      setSyncStatus('儲存中...', true);
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action, ...params })
+        });
+        const data = await res.json();
+        setSyncStatus('已同步', false);
+        return data;
+      } catch (err) {
+        setSyncStatus('儲存失敗', true);
+        alert('雲端儲存失敗：' + err.message);
+        return { success: false };
+      }
+    }
+
+    function renderAll() {
+      renderAlerts();
+      renderRollcall();
+      renderStats();
+      renderManage();
+    }
+
+    function switchTab(tab) {
+      ['rollcall', 'alerts', 'stats', 'manage'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById('tab-' + t);
+        const base = (t === 'alerts') ? 'px-3 py-1.5 rounded-lg flex items-center gap-1.5 ' : 'px-3 py-1.5 rounded-lg ';
+        btn.className = base + (t === tab ? 'bg-white text-indigo-700 font-semibold' : 'hover:bg-indigo-600');
+      });
+    }
+
+    function computeStudentStats() {
+      const stats = {};
+      DB.students.forEach(s => {
+        stats[s.id] = { absentDates: [], late: 0, leave: 0, early: 0 };
+      });
+      Object.keys(DB.attendance).sort().forEach(dateStr => {
+        const dayMap = DB.attendance[dateStr];
+        Object.keys(dayMap).forEach(sid => {
+          if (!stats[sid]) return;
+          const st = dayMap[sid].status;
+          if (st === '未到') stats[sid].absentDates.push(dateStr);
+          else if (st === '遲到') stats[sid].late++;
+          else if (st === '已請假') stats[sid].leave++;
+          else if (st === '早退') stats[sid].early++;
+        });
+      });
+      return stats;
+    }
+
+    function renderAlerts() {
+      const stats = computeStudentStats();
+      const alerts = [];
+      DB.students.filter(s => s.active).forEach(s => {
+        const count = stats[s.id].absentDates.length;
+        if (count >= 3) {
+          const milestone = Math.floor(count / 3) * 3;
+          const notifiedList = DB.notifications[s.id] || [];
+          const alreadyNotified = notifiedList.some(n => n.milestone >= milestone);
+          if (!alreadyNotified) {
+            alerts.push({ student: s, count, milestone, dates: stats[s.id].absentDates });
+          }
+        }
+      });
+
+      const badge = document.getElementById('alertBadge');
+      document.getElementById('alertCount').textContent = alerts.length;
+      if (alerts.length > 0) {
+        badge.textContent = alerts.length;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+
+      const listEl = document.getElementById('alertList');
+      if (alerts.length === 0) {
+        listEl.innerHTML = `<div class="bg-white rounded-lg p-8 text-center text-gray-500 text-sm">目前沒有累計未到滿 3 次且尚未通知家長的學生 👍</div>`;
+        return;
+      }
+
+      listEl.innerHTML = alerts.map(a => `
+        <div class="bg-white border border-red-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-bold text-gray-900">${a.student.class} 班 ${a.student.seat} 號 ${a.student.name}</span>
+              <span class="text-xs font-bold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">累計未到 ${a.count} 次（達 ${a.milestone} 次門檻）</span>
+            </div>
+            <div class="text-xs text-gray-600 mt-1.5 leading-relaxed">缺席日期：${a.dates.join('、')}</div>
+          </div>
+          <button onclick="handleNotify('${a.student.id}', ${a.milestone})" class="shrink-0 bg-red-600 hover:bg-red-700 text-white text-xs px-3.5 py-2 rounded-lg font-semibold self-start sm:self-center">
+            ✓ 標記已通知家長
+          </button>
+        </div>
+      `).join('');
+    }
+
+    async function handleNotify(sid, milestone) {
+      if (!DB.notifications[sid]) DB.notifications[sid] = [];
+      DB.notifications[sid].push({ milestone, time: '剛剛' });
+      renderAlerts();
+      renderStats();
+      const res = await postApi('markNotified', { studentId: sid, milestone });
+      if (res && res.time) {
+        DB.notifications[sid][DB.notifications[sid].length - 1].time = res.time;
+        renderStats();
+      }
+    }
+
+    function updateClassOptions() {
+      const grade = document.getElementById('filterGrade').value;
+      const classes = [...new Set(DB.students.filter(s => s.active).map(s => s.class))]
+        .filter(c => !grade || c.startsWith(grade))
+        .sort((a, b) => Number(a) - Number(b));
+      const sel = document.getElementById('filterClass');
+      const cur = sel.value;
+      sel.innerHTML = '<option value="">全部班級</option>' + classes.map(c => `<option value="${c}">${c} 班</option>`).join('');
+      if (classes.includes(cur)) sel.value = cur;
+    }
+
+    function renderRollcall() {
+      const dateStr = document.getElementById('datePicker').value;
+      const dayOfWeek = Number(document.getElementById('weekdaySelect').value);
+
+      const ov = DB.overrides[dateStr] || { add: [], remove: [] };
+      const dayAtt = DB.attendance[dateStr] || {};
+      const stats = computeStudentStats();
+
+      const todayStudents = DB.students.filter(s => {
+        if (!s.active) return false;
+        if (ov.remove.includes(s.id)) return false;
+        return s.days.includes(dayOfWeek) || ov.add.includes(s.id);
+      });
+
+      let cPresent = 0, cLate = 0, cAbsent = 0, cLeave = 0, cEarly = 0, cUnmarked = 0;
+      todayStudents.forEach(s => {
+        const st = dayAtt[s.id]?.status;
+        if (st === '出席') cPresent++;
+        else if (st === '遲到') cLate++;
+        else if (st === '未到') cAbsent++;
+        else if (st === '已請假') cLeave++;
+        else if (st === '早退') cEarly++;
+        else cUnmarked++;
+      });
+
+      document.getElementById('dailyStats').innerHTML = `
+        <div class="bg-gray-100 rounded p-1.5"><div class="text-gray-500">應到</div><div class="font-bold text-base">${todayStudents.length}</div></div>
+        <div class="bg-gray-100 rounded p-1.5"><div class="text-gray-500">未點名</div><div class="font-bold text-base text-gray-700">${cUnmarked}</div></div>
+        <div class="bg-emerald-50 rounded p-1.5"><div class="text-emerald-700">出席</div><div class="font-bold text-base text-emerald-700">${cPresent}</div></div>
+        <div class="bg-amber-50 rounded p-1.5"><div class="text-amber-700">遲到</div><div class="font-bold text-base text-amber-700">${cLate}</div></div>
+        <div class="bg-red-50 rounded p-1.5"><div class="text-red-700">未到</div><div class="font-bold text-base text-red-700">${cAbsent}</div></div>
+        <div class="bg-blue-50 rounded p-1.5"><div class="text-blue-700">已請假</div><div class="font-bold text-base text-blue-700">${cLeave}</div></div>
+        <div class="bg-purple-50 rounded p-1.5"><div class="text-purple-700">早退</div><div class="font-bold text-base text-purple-700">${cEarly}</div></div>
+      `;
+
+      const grade = document.getElementById('filterGrade').value;
+      const cls = document.getElementById('filterClass').value;
+      const kw = document.getElementById('searchName').value.trim();
+
+      const filtered = todayStudents.filter(s => {
+        if (grade && !s.class.startsWith(grade)) return false;
+        if (cls && s.class !== cls) return false;
+        if (kw && !s.name.includes(kw) && !String(s.seat).includes(kw) && !s.class.includes(kw)) return false;
+        return true;
+      });
+
+      const listEl = document.getElementById('rollcallList');
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="col-span-1 md:col-span-2 bg-white rounded-xl p-8 text-center text-gray-400">目前選擇的星期無常態名單，您可直接切換上方的「星期選單」或使用「臨時加入今日學生」。</div>`;
+      } else {
+        listEl.innerHTML = filtered.map(s => {
+          const rec = dayAtt[s.id] || {};
+          const st = rec.status || '';
+          const absentCount = stats[s.id].absentDates.length;
+          const isTemp = ov.add.includes(s.id);
+
+          const btnCls = (target, activeColor) => st === target
+            ? `${activeColor} text-white font-bold shadow-sm`
+            : `bg-gray-100 text-gray-600 hover:bg-gray-200`;
+
+          return `
+            <div class="bg-white rounded-xl p-3 shadow-sm border ${st === '未到' ? 'border-red-300 bg-red-50/30' : 'border-gray-100'} flex flex-col justify-between gap-2.5">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-bold bg-gray-200 text-gray-700 px-2 py-0.5 rounded">${s.class}班 ${String(s.seat).padStart(2,'0')}號</span>
+                    <span class="font-bold text-gray-900 text-base">${s.name}</span>
+                    ${isTemp ? '<span class="text-xs bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">臨時</span>' : ''}
+                    ${absentCount > 0 ? `<span class="text-xs ${absentCount >= 3 ? 'bg-red-600 text-white' : 'bg-red-100 text-red-700'} px-1.5 py-0.5 rounded font-medium">累計未到 ${absentCount}</span>` : ''}
+                  </div>
+                  <button onclick="removeToday('${s.id}')" class="text-xs text-gray-400 hover:text-red-500 shrink-0" title="從今日名單移除">✕移除</button>
+                </div>
+                ${(rec.time || rec.note) ? `<div class="text-xs text-gray-600 mt-1">⏱ ${rec.time || '--:--'} ${rec.note ? '｜備註：' + rec.note : ''}</div>` : ''}
+              </div>
+              <div class="grid grid-cols-5 gap-1.5">
+                <button onclick="setStatus('${s.id}', '出席')" class="btn-status py-2 rounded-lg text-xs ${btnCls('出席', 'bg-emerald-600')}">出席</button>
+                <button onclick="openDetailModal('${s.id}', '遲到')" class="btn-status py-2 rounded-lg text-xs ${btnCls('遲到', 'bg-amber-500')}">遲到</button>
+                <button onclick="setStatus('${s.id}', '未到')" class="btn-status py-2 rounded-lg text-xs ${btnCls('未到', 'bg-red-600')}">未到</button>
+                <button onclick="setStatus('${s.id}', '已請假')" class="btn-status py-2 rounded-lg text-xs ${btnCls('已請假', 'bg-blue-600')}">請假</button>
+                <button onclick="openDetailModal('${s.id}', '早退')" class="btn-status py-2 rounded-lg text-xs ${btnCls('早退', 'bg-purple-600')}">早退</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const remSec = document.getElementById('removedSection');
+      if (ov.remove.length > 0) {
+        remSec.classList.remove('hidden');
+        document.getElementById('removedList').innerHTML = ov.remove.map(sid => {
+          const s = DB.students.find(x => x.id === sid);
+          if (!s) return '';
+          return `<button onclick="restoreToday('${sid}')" class="text-xs bg-white border border-gray-300 px-2.5 py-1 rounded-full hover:bg-indigo-50">${s.class} ${s.name} ↺ 復原</button>`;
+        }).join('');
+      } else {
+        remSec.classList.add('hidden');
+      }
+    }
+
+    function setStatus(sid, status, time = '', note = '') {
+      const dateStr = document.getElementById('datePicker').value;
+      if (!DB.attendance[dateStr]) DB.attendance[dateStr] = {};
+      const current = DB.attendance[dateStr][sid]?.status;
+      
+      const nextStatus = (current === status && status !== '遲到' && status !== '早退') ? '' : status;
+      
+      if (!nextStatus) delete DB.attendance[dateStr][sid];
+      else DB.attendance[dateStr][sid] = { status: nextStatus, time, note };
+
+      renderAlerts();
+      renderRollcall();
+      renderStats();
+
+      postApi('saveAttendance', { dateStr, studentId: sid, status: nextStatus, time, note });
+    }
+
+    function openDetailModal(sid, status) {
+      const dateStr = document.getElementById('datePicker').value;
+      const s = DB.students.find(x => x.id === sid);
+      const rec = DB.attendance[dateStr]?.[sid] || {};
+      const now = new Date();
+      const defaultTime = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+
+      pendingDetail = { sid, status };
+      document.getElementById('detailModalTitle').textContent = `${s.class}班 ${s.name} — 標記「${status}」`;
+      document.getElementById('detailTimeLabel').textContent = status === '遲到' ? '抵達時間' : '離校時間';
+      document.getElementById('detailTime').value = (rec.status === status && rec.time) ? rec.time : defaultTime;
+      document.getElementById('detailNote').value = (rec.status === status && rec.note) ? rec.note : '';
+      document.getElementById('detailModal').classList.remove('hidden');
+    }
+
+    function confirmDetailStatus() {
+      if (!pendingDetail) return;
+      const time = document.getElementById('detailTime').value;
+      const note = document.getElementById('detailNote').value.trim();
+      setStatus(pendingDetail.sid, pendingDetail.status, time, note);
+      closeModal('detailModal');
+    }
+
+    function removeToday(sid) {
+      const dateStr = document.getElementById('datePicker').value;
+      if (!DB.overrides[dateStr]) DB.overrides[dateStr] = { add: [], remove: [] };
+      DB.overrides[dateStr].add = DB.overrides[dateStr].add.filter(id => id !== sid);
+      if (!DB.overrides[dateStr].remove.includes(sid)) DB.overrides[dateStr].remove.push(sid);
+      renderRollcall();
+      postApi('saveOverride', { dateStr, studentId: sid, overrideAction: 'remove' });
+    }
+
+    function restoreToday(sid) {
+      const dateStr = document.getElementById('datePicker').value;
+      if (DB.overrides[dateStr]) {
+        DB.overrides[dateStr].remove = DB.overrides[dateStr].remove.filter(id => id !== sid);
+      }
+      renderRollcall();
+      postApi('saveOverride', { dateStr, studentId: sid, overrideAction: 'restore' });
+    }
+
+    function openTempAddModal() {
+      document.getElementById('tempSearch').value = '';
+      renderTempAddList();
+      document.getElementById('tempAddModal').classList.remove('hidden');
+    }
+
+    function renderTempAddList() {
+      const dateStr = document.getElementById('datePicker').value;
+      const dayOfWeek = Number(document.getElementById('weekdaySelect').value);
+      const ov = DB.overrides[dateStr] || { add: [], remove: [] };
+      const kw = document.getElementById('tempSearch').value.trim();
+
+      const candidates = DB.students.filter(s => {
+        if (!s.active) return false;
+        const alreadyIn = (s.days.includes(dayOfWeek) && !ov.remove.includes(s.id)) || ov.add.includes(s.id);
+        if (alreadyIn) return false;
+        return !kw || s.name.includes(kw) || s.class.includes(kw);
+      });
+
+      document.getElementById('tempAddList').innerHTML = candidates.slice(0, 30).map(s => `
+        <div class="p-2.5 flex items-center justify-between hover:bg-gray-50">
+          <span class="text-sm font-medium">${s.class}班 ${s.seat}號 ${s.name}</span>
+          <button onclick="addTempStudent('${s.id}')" class="text-xs bg-indigo-600 text-white px-2.5 py-1 rounded-lg">加入今日</button>
+        </div>
+      `).join('') || '<div class="p-4 text-center text-xs text-gray-400">無可加入的學生</div>';
+    }
+
+    function addTempStudent(sid) {
+      const dateStr = document.getElementById('datePicker').value;
+      if (!DB.overrides[dateStr]) DB.overrides[dateStr] = { add: [], remove: [] };
+      DB.overrides[dateStr].remove = DB.overrides[dateStr].remove.filter(id => id !== sid);
+      if (!DB.overrides[dateStr].add.includes(sid)) DB.overrides[dateStr].add.push(sid);
+      renderTempAddList();
+      renderRollcall();
+      postApi('saveOverride', { dateStr, studentId: sid, overrideAction: 'add' });
+    }
+
+    function renderStats() {
+      const stats = computeStudentStats();
+      const kw = document.getElementById('statsSearch').value.trim();
+      const rows = DB.students.filter(s => s.active && (!kw || s.name.includes(kw) || s.class.includes(kw)))
+        .sort((a, b) => stats[b.id].absentDates.length - stats[a.id].absentDates.length);
+
+      document.getElementById('statsTableBody').innerHTML = rows.map(s => {
+        const st = stats[s.id];
+        const notis = DB.notifications[s.id] || [];
+        return `
+          <tr class="hover:bg-gray-50">
+            <td class="p-2 font-medium">${s.class}-${String(s.seat).padStart(2,'0')}</td>
+            <td class="p-2 font-bold">${s.name}</td>
+            <td class="p-2 text-center font-bold ${st.absentDates.length >= 3 ? 'text-red-600 bg-red-50' : ''}">${st.absentDates.length}</td>
+            <td class="p-2 text-center">${st.late}</td>
+            <td class="p-2 text-center">${st.leave}</td>
+            <td class="p-2 text-center">${st.early}</td>
+            <td class="p-2 text-xs text-gray-600">
+              ${st.absentDates.length ? '未到：' + st.absentDates.join('、') : '-'}
+              ${notis.length ? '<div class="text-emerald-700 mt-0.5">已通知：' + notis.map(n => `滿${n.milestone}次(${n.time})`).join('；') + '</div>' : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderManage() {
+      const kw = document.getElementById('manageSearch').value.trim();
+      const dayNames = { 1: '一', 2: '二', 3: '三', 4: '四' };
+      const rows = DB.students.filter(s => !kw || s.name.includes(kw) || s.class.includes(kw));
+      document.getElementById('manageTableBody').innerHTML = rows.map(s => `
+        <tr class="${s.active ? '' : 'bg-gray-100 text-gray-400'}">
+          <td class="p-2.5">${s.class}班 ${s.seat}號</td>
+          <td class="p-2.5 font-bold">${s.name}</td>
+          <td class="p-2.5">${s.days.map(d => '週' + dayNames[d]).join('、') || '無'}</td>
+          <td class="p-2.5">${s.active ? '<span class="text-emerald-600 text-xs font-semibold">啟用中</span>' : '<span class="text-gray-400 text-xs">已停用</span>'}</td>
+          <td class="p-2.5 text-right space-x-2">
+            <button onclick="openStudentModal('${s.id}')" class="text-indigo-600 hover:underline text-xs">編輯</button>
+            <button onclick="toggleStudentActive('${s.id}')" class="text-gray-500 hover:underline text-xs">${s.active ? '停用' : '啟用'}</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function openStudentModal(sid = null) {
+      const s = sid ? DB.students.find(x => x.id === sid) : null;
+      document.getElementById('studentModalTitle').textContent = s ? '編輯學生' : '新增學生';
+      document.getElementById('stuId').value = s ? s.id : '';
+      document.getElementById('stuClass').value = s ? s.class : '';
+      document.getElementById('stuSeat').value = s ? s.seat : '';
+      document.getElementById('stuName').value = s ? s.name : '';
+      document.querySelectorAll('.stuDay').forEach(cb => {
+        cb.checked = s ? s.days.includes(Number(cb.value)) : false;
+      });
+      document.getElementById('studentModal').classList.remove('hidden');
+    }
+
+    async function submitStudent() {
+      const id = document.getElementById('stuId').value;
+      const cls = document.getElementById('stuClass').value.trim();
+      const seat = Number(document.getElementById('stuSeat').value);
+      const name = document.getElementById('stuName').value.trim();
+      const days = [...document.querySelectorAll('.stuDay:checked')].map(cb => Number(cb.value));
+      if (!cls || !seat || !name) return alert('請完整填寫班級、座號與姓名');
+
+      const existing = id ? DB.students.find(x => x.id === id) : null;
+      const payload = { id, class: cls, seat, name, days, active: existing ? existing.active : true };
+      closeModal('studentModal');
+      await postApi('saveStudent', { student: payload });
+      loadData();
+    }
+
+    function toggleStudentActive(sid) {
+      const s = DB.students.find(x => x.id === sid);
+      if (!s) return;
+      s.active = !s.active;
+      renderAll();
+      postApi('saveStudent', { student: s });
+    }
+
+    function handleCSVUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async e => {
+        const lines = e.target.result.split(/\r?\n/).filter(l => l.trim());
+        const list = [];
+        for (let i = 1; i < lines.length; i++) {
+          const cols = lines[i].split(',').map(c => c.replace(/^"|"$/g, '').trim());
+          if (!cols[0] || !cols[2] || isNaN(Number(cols[0]))) continue;
+          const days = [];
+          if (cols[3] === '參加') days.push(1);
+          if (cols[4] === '參加') days.push(2);
+          if (cols[5] === '參加') days.push(3);
+          if (cols[6] === '參加') days.push(4);
+          list.push({ class: String(parseInt(cols[0])), seat: parseInt(cols[1]), name: cols[2], days });
+        }
+        if (list.length === 0) return alert('找不到有效的學生資料，請確認 CSV 欄位格式為：班級,座號,姓名,星期一,星期二,星期三,星期四');
+        if (!confirm(`即將匯入 ${list.length} 筆學生資料，確定繼續？`)) return;
+        const res = await postApi('importStudentsBatch', { list });
+        if (res && res.success) {
+          alert(`匯入完成！新增 ${res.added} 筆、更新 ${res.updated} 筆。`);
+          loadData();
+        }
+      };
+      reader.readAsText(file, 'UTF-8');
+      event.target.value = '';
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+  </script>
+</body>
+</html>
